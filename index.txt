@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>XIAO BLE Controller</title>
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@300;500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg:       #080b0f;
+      --panel:    #0d1117;
+      --border:   #1c2a3a;
+      --accent:   #00e5ff;
+      --on:       #00ff88;
+      --off:      #ff3c5a;
+      --text:     #c8d8e8;
+      --dim:      #3a4a5a;
+      --glow-on:  0 0 24px #00ff8866, 0 0 60px #00ff8822;
+      --glow-off: 0 0 24px #ff3c5a66, 0 0 60px #ff3c5a22;
+      --glow-acc: 0 0 16px #00e5ff55;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Rajdhani', sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    /* ── Scanline overlay ── */
+    body::before {
+      content: '';
+      position: fixed; inset: 0;
+      background: repeating-linear-gradient(
+        to bottom,
+        transparent 0px,
+        transparent 3px,
+        rgba(0,0,0,.18) 3px,
+        rgba(0,0,0,.18) 4px
+      );
+      pointer-events: none;
+      z-index: 100;
+    }
+
+    /* ── Grid background ── */
+    body::after {
+      content: '';
+      position: fixed; inset: 0;
+      background-image:
+        linear-gradient(rgba(0,229,255,.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,229,255,.04) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .wrapper {
+      position: relative;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 32px;
+      padding: 24px;
+      width: min(480px, 96vw);
+    }
+
+    /* ── Header ── */
+    .header {
+      text-align: center;
+    }
+    .header .label {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 11px;
+      letter-spacing: 6px;
+      color: var(--accent);
+      text-transform: uppercase;
+      opacity: .7;
+    }
+    .header h1 {
+      font-size: 36px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      color: #fff;
+      text-shadow: 0 0 20px rgba(0,229,255,.4);
+      line-height: 1;
+      margin-top: 6px;
+    }
+
+    /* ── Status card ── */
+    .card {
+      width: 100%;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 20px 24px;
+      position: relative;
+      overflow: hidden;
+    }
+    .card::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+      opacity: .5;
+    }
+
+    .status-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: var(--dim);
+      transition: background .4s, box-shadow .4s;
+      flex-shrink: 0;
+    }
+    .dot.connected { background: var(--on); box-shadow: 0 0 10px var(--on); }
+    .dot.connecting { background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: pulse 1s infinite; }
+
+    @keyframes pulse {
+      0%,100% { opacity: 1; } 50% { opacity: .3; }
+    }
+
+    #status-text {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 13px;
+      color: var(--dim);
+      letter-spacing: 1px;
+      transition: color .4s;
+    }
+    #status-text.connected   { color: var(--on); }
+    #status-text.connecting  { color: var(--accent); }
+
+    .device-name {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 11px;
+      color: var(--accent);
+      margin-top: 8px;
+      opacity: 0;
+      transition: opacity .4s;
+      letter-spacing: 1px;
+    }
+    .device-name.visible { opacity: 1; }
+
+    /* ── LED Visualizer ── */
+    .led-visualizer {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .led-bulb {
+      width: 80px; height: 80px;
+      border-radius: 50%;
+      background: #111;
+      border: 2px solid var(--border);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 32px;
+      transition: all .35s ease;
+      position: relative;
+    }
+    .led-bulb.on {
+      background: radial-gradient(circle, #00ff88 0%, #00cc66 50%, #003322 100%);
+      border-color: var(--on);
+      box-shadow: var(--glow-on);
+    }
+    .led-bulb.off-active {
+      background: radial-gradient(circle, #ff3c5a 0%, #cc1133 50%, #330011 100%);
+      border-color: var(--off);
+      box-shadow: var(--glow-off);
+    }
+    .led-state-text {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 13px;
+      letter-spacing: 4px;
+      color: var(--dim);
+      text-transform: uppercase;
+      transition: color .3s;
+    }
+    .led-state-text.on  { color: var(--on); }
+    .led-state-text.off { color: var(--off); }
+
+    /* ── Controls ── */
+    .controls {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    .btn {
+      position: relative;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-family: 'Rajdhani', sans-serif;
+      font-weight: 700;
+      font-size: 52px;
+      letter-spacing: -2px;
+      padding: 24px 0 20px;
+      transition: transform .1s, box-shadow .2s, opacity .3s;
+      overflow: hidden;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .btn:disabled {
+      opacity: .3;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
+    .btn::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: rgba(255,255,255,.07);
+      opacity: 0;
+      transition: opacity .15s;
+    }
+    .btn:active:not(:disabled)::after { opacity: 1; }
+    .btn:active:not(:disabled) { transform: scale(.96); }
+
+    .btn-sub {
+      display: block;
+      font-size: 11px;
+      letter-spacing: 4px;
+      font-weight: 500;
+      margin-top: 2px;
+      opacity: .6;
+    }
+
+    .btn-on {
+      background: #001a0f;
+      border: 1px solid var(--on);
+      color: var(--on);
+      box-shadow: inset 0 0 30px rgba(0,255,136,.06);
+    }
+    .btn-on:hover:not(:disabled) {
+      box-shadow: var(--glow-on), inset 0 0 30px rgba(0,255,136,.06);
+    }
+    .btn-on.active {
+      background: #003020;
+      box-shadow: var(--glow-on);
+    }
+
+    .btn-off {
+      background: #1a0008;
+      border: 1px solid var(--off);
+      color: var(--off);
+      box-shadow: inset 0 0 30px rgba(255,60,90,.06);
+    }
+    .btn-off:hover:not(:disabled) {
+      box-shadow: var(--glow-off), inset 0 0 30px rgba(255,60,90,.06);
+    }
+    .btn-off.active {
+      background: #300010;
+      box-shadow: var(--glow-off);
+    }
+
+    /* ── Connect button ── */
+    .btn-connect {
+      width: 100%;
+      background: transparent;
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      border-radius: 4px;
+      padding: 14px 24px;
+      font-family: 'Rajdhani', sans-serif;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 4px;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: all .2s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+    .btn-connect:hover:not(:disabled) {
+      background: rgba(0,229,255,.08);
+      box-shadow: var(--glow-acc);
+    }
+    .btn-connect:active:not(:disabled) { transform: scale(.98); }
+    .btn-connect:disabled { opacity: .4; cursor: not-allowed; }
+    .btn-connect.connected {
+      border-color: var(--off);
+      color: var(--off);
+    }
+    .btn-connect.connected:hover {
+      background: rgba(255,60,90,.08);
+      box-shadow: var(--glow-off);
+    }
+
+    /* ── Log ── */
+    .log-wrap {
+      width: 100%;
+    }
+    .log-title {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 10px;
+      letter-spacing: 4px;
+      color: var(--dim);
+      margin-bottom: 8px;
+    }
+    #log {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 12px 14px;
+      height: 110px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column-reverse;
+      gap: 4px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--border) transparent;
+    }
+    .log-entry {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 11px;
+      line-height: 1.5;
+      display: flex;
+      gap: 10px;
+    }
+    .log-time { color: var(--dim); flex-shrink: 0; }
+    .log-msg  { color: var(--text); }
+    .log-msg.ok   { color: var(--on); }
+    .log-msg.err  { color: var(--off); }
+    .log-msg.info { color: var(--accent); }
+
+    /* ── Footer ── */
+    .footer {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 10px;
+      color: var(--dim);
+      letter-spacing: 2px;
+      text-align: center;
+      opacity: .5;
+    }
+
+    /* ── No-BT warning ── */
+    #no-bt {
+      display: none;
+      background: rgba(255,60,90,.1);
+      border: 1px solid var(--off);
+      border-radius: 4px;
+      padding: 14px 18px;
+      font-size: 13px;
+      color: var(--off);
+      text-align: center;
+      line-height: 1.6;
+      width: 100%;
+    }
+  </style>
+</head>
+<body>
+<div class="wrapper">
+
+  <!-- Header -->
+  <div class="header">
+    <p class="label">Seeed Studio // BLE Control</p>
+    <h1>XIAO<br>CONTROLLER</h1>
+  </div>
+
+  <!-- No BT warning -->
+  <div id="no-bt">
+    ⚠ Tu navegador no soporta Web Bluetooth.<br>
+    Usa <strong>Chrome / Edge</strong> en Android o escritorio.
+  </div>
+
+  <!-- Status -->
+  <div class="card">
+    <div class="status-row">
+      <div class="dot" id="dot"></div>
+      <span id="status-text">DESCONECTADO</span>
+    </div>
+    <div class="device-name" id="device-name"></div>
+  </div>
+
+  <!-- LED visualizer -->
+  <div class="led-visualizer">
+    <div class="led-bulb" id="led-bulb">💡</div>
+    <span class="led-state-text" id="led-state-text">STANDBY</span>
+  </div>
+
+  <!-- Botones 0 y 1 -->
+  <div class="controls">
+    <button class="btn btn-on"  id="btn-on"  disabled>
+      1
+      <span class="btn-sub">ENCENDER</span>
+    </button>
+    <button class="btn btn-off" id="btn-off" disabled>
+      0
+      <span class="btn-sub">APAGAR</span>
+    </button>
+  </div>
+
+  <!-- Conectar -->
+  <button class="btn-connect" id="btn-connect">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M8 6l4-4 4 4M12 2v13M4.93 10.93A10 10 0 1021.07 10.93"/>
+    </svg>
+    CONECTAR BLUETOOTH
+  </button>
+
+  <!-- Log -->
+  <div class="log-wrap">
+    <p class="log-title">// REGISTRO DE EVENTOS</p>
+    <div id="log"></div>
+  </div>
+
+  <p class="footer">WEB BLUETOOTH API // XIAO ESP32-S3 &amp; nRF52840</p>
+</div>
+
+<script>
+  // ── UUIDs (deben coincidir con el Arduino) ──
+  const SERVICE_UUID        = '19b10000-e8f2-537e-4f6c-d104768a1214';
+  const CHARACTERISTIC_UUID = '19b10001-e8f2-537e-4f6c-d104768a1214';
+
+  // ── DOM refs ──
+  const btnConnect  = document.getElementById('btn-connect');
+  const btnOn       = document.getElementById('btn-on');
+  const btnOff      = document.getElementById('btn-off');
+  const dot         = document.getElementById('dot');
+  const statusText  = document.getElementById('status-text');
+  const deviceName  = document.getElementById('device-name');
+  const ledBulb     = document.getElementById('led-bulb');
+  const ledStateText= document.getElementById('led-state-text');
+  const logEl       = document.getElementById('log');
+  const noBT        = document.getElementById('no-bt');
+
+  let bleDevice         = null;
+  let bleCharacteristic = null;
+  let isConnected       = false;
+
+  // ── Verificar soporte ──
+  if (!navigator.bluetooth) {
+    noBT.style.display = 'block';
+    btnConnect.disabled = true;
+  }
+
+  // ── Logger ──
+  function log(msg, type = '') {
+    const now  = new Date();
+    const time = now.toTimeString().slice(0,8);
+    const entry = document.createElement('div');
+    entry.className = 'log-entry';
+    entry.innerHTML = `<span class="log-time">${time}</span><span class="log-msg ${type}">${msg}</span>`;
+    logEl.prepend(entry);
+  }
+
+  // ── Actualizar UI de conexión ──
+  function setConnected(connected, name = '') {
+    isConnected = connected;
+    if (connected) {
+      dot.className = 'dot connected';
+      statusText.textContent = 'CONECTADO';
+      statusText.className = 'connected';
+      deviceName.textContent = '▶ ' + name;
+      deviceName.classList.add('visible');
+      btnConnect.textContent = '⏏ DESCONECTAR';
+      btnConnect.classList.add('connected');
+      btnOn.disabled  = false;
+      btnOff.disabled = false;
+    } else {
+      dot.className = 'dot';
+      statusText.textContent = 'DESCONECTADO';
+      statusText.className = '';
+      deviceName.textContent = '';
+      deviceName.classList.remove('visible');
+      btnConnect.innerHTML = `
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M8 6l4-4 4 4M12 2v13M4.93 10.93A10 10 0 1021.07 10.93"/>
+        </svg>
+        CONECTAR BLUETOOTH`;
+      btnConnect.classList.remove('connected');
+      btnOn.disabled  = true;
+      btnOff.disabled = true;
+      setLedVisual(null);
+    }
+  }
+
+  // ── Actualizar visualizador LED ──
+  function setLedVisual(state) {
+    ledBulb.classList.remove('on', 'off-active');
+    ledStateText.classList.remove('on', 'off');
+
+    if (state === true) {
+      ledBulb.classList.add('on');
+      ledBulb.textContent = '💡';
+      ledStateText.textContent = 'LED ENCENDIDO';
+      ledStateText.classList.add('on');
+    } else if (state === false) {
+      ledBulb.classList.add('off-active');
+      ledBulb.textContent = '🌑';
+      ledStateText.textContent = 'LED APAGADO';
+      ledStateText.classList.add('off');
+    } else {
+      ledBulb.textContent = '💡';
+      ledStateText.textContent = 'STANDBY';
+    }
+  }
+
+  // ── Enviar byte BLE ──
+  async function sendByte(value, label) {
+    if (!bleCharacteristic) return;
+    try {
+      await bleCharacteristic.writeValueWithoutResponse(new Uint8Array([value]));
+      log(`ENVIADO: ${label} (0x${value.toString(16).toUpperCase().padStart(2,'0')})`, 'ok');
+      setLedVisual(value === 1);
+
+      // Feedback visual en botón
+      if (value === 1) {
+        btnOn.classList.add('active');
+        setTimeout(() => btnOn.classList.remove('active'), 300);
+      } else {
+        btnOff.classList.add('active');
+        setTimeout(() => btnOff.classList.remove('active'), 300);
+      }
+    } catch (err) {
+      log('Error al enviar: ' + err.message, 'err');
+    }
+  }
+
+  // ── Conectar BLE ──
+  async function connectBLE() {
+    if (isConnected) {
+      // Desconectar
+      if (bleDevice && bleDevice.gatt.connected) {
+        bleDevice.gatt.disconnect();
+      }
+      return;
+    }
+
+    try {
+      dot.className = 'dot connecting';
+      statusText.textContent = 'BUSCANDO...';
+      statusText.className = 'connecting';
+      btnConnect.disabled = true;
+      log('Iniciando escaneo BLE...', 'info');
+
+      bleDevice = await navigator.bluetooth.requestDevice({
+        filters: [
+          { services: [SERVICE_UUID] },
+          { namePrefix: 'XIAO' }
+        ],
+        optionalServices: [SERVICE_UUID]
+      });
+
+      log(`Dispositivo: ${bleDevice.name}`, 'info');
+
+      bleDevice.addEventListener('gattserverdisconnected', () => {
+        log('Dispositivo desconectado.', 'err');
+        setConnected(false);
+        bleCharacteristic = null;
+        btnConnect.disabled = false;
+      });
+
+      statusText.textContent = 'CONECTANDO...';
+      const server  = await bleDevice.gatt.connect();
+      const service = await server.getPrimaryService(SERVICE_UUID);
+      bleCharacteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
+
+      setConnected(true, bleDevice.name || 'XIAO Device');
+      btnConnect.disabled = false;
+      log('Conexión BLE establecida ✓', 'ok');
+
+    } catch (err) {
+      if (err.name !== 'NotFoundError' && err.name !== 'AbortError') {
+        log('Error: ' + err.message, 'err');
+      } else {
+        log('Escaneo cancelado por usuario.', '');
+      }
+      setConnected(false);
+      btnConnect.disabled = false;
+    }
+  }
+
+  // ── Eventos ──
+  btnConnect.addEventListener('click', connectBLE);
+  btnOn.addEventListener('click',  () => sendByte(0x01, '1 → ENCENDER'));
+  btnOff.addEventListener('click', () => sendByte(0x00, '0 → APAGAR'));
+
+  // Log inicial
+  log('Sistema listo. Esperando conexión BLE.', 'info');
+</script>
+</body>
+</html>
